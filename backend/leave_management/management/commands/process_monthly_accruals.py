@@ -5,6 +5,9 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from employees.models import Employee
+from employees.eligibility_services import (
+    get_employee_eligibility_for_date,
+)
 from leave_management.accrual_services import accrue_monthly_leave
 from leave_management.policy_selection import select_applicable_leave_rules
 from leave_management.leave_periods import get_leave_year_period
@@ -115,6 +118,44 @@ class Command(BaseCommand):
         )
 
         for employee in employees.iterator():
+            try:
+                eligibility = get_employee_eligibility_for_date(
+                    employee=employee,
+                    eligibility_date=accrual_date,
+                )
+
+                # The employee had not joined yet on this accrual date.
+                if eligibility is None:
+                    skipped_count += 1
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipped: employee={employee.pk}, "
+                            f"no eligibility on {accrual_date}"
+                        )
+                    )
+                    continue
+
+                if eligibility.organization_id != employee.organization_id:
+                    raise ValueError(
+                        "Historical eligibility organization does not "
+                        "match the employee's current organization."
+                    )
+
+                if eligibility.organization_id is None:
+                    raise ValueError(
+                        "Historical eligibility has no organization."
+                    )
+
+            except Exception as exc:
+                failed_count += 1
+                self.stderr.write(
+                    self.style.ERROR(
+                        f"Employee {employee.pk}: eligibility lookup failed: "
+                        f"{exc}"
+                    )
+                )
+                continue
+
             if period_start_override is not None:
                 period_start = period_start_override
                 period_end = period_end_override
@@ -135,24 +176,25 @@ class Command(BaseCommand):
                     continue
 
             in_probation = (
-                employee.probation_end_date is not None
-                and accrual_date <= employee.probation_end_date
+                eligibility.probation_end_date is not None
+                and accrual_date <= eligibility.probation_end_date
             )
 
             try:
                 applicable_rules = select_applicable_leave_rules(
-                    organization_id=employee.organization_id,
+                    organization_id=eligibility.organization_id,
                     allocation_date=accrual_date,
-                    department_id=employee.department_id,
-                    designation_id=employee.designation_id,
-                    employee_type=employee.employee_type,
+                    department_id=eligibility.department_id,
+                    designation_id=eligibility.designation_id,
+                    employee_type=eligibility.employee_type,
                     in_probation=in_probation,
                 )
             except Exception as exc:
                 failed_count += 1
                 self.stderr.write(
                     self.style.ERROR(
-                        f"Employee {employee.pk}: policy selection failed: {exc}"
+                        f"Employee {employee.pk}: policy selection failed: "
+                        f"{exc}"
                     )
                 )
                 continue
@@ -175,7 +217,7 @@ class Command(BaseCommand):
                     continue
 
                 try:
-                    transaction = accrue_monthly_leave(
+                    accrual_transaction = accrue_monthly_leave(
                         employee=employee,
                         rule=rule,
                         accrual_date=accrual_date,
@@ -184,12 +226,22 @@ class Command(BaseCommand):
                     )
                     processed_count += 1
 
-                    self.stdout.write(
-                        self.style.SUCCESS(
-                            f"Processed: employee={employee.pk}, "
-                            f"rule={rule.pk}, transaction={transaction.pk}"
+                    if accrual_transaction is None:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"No accrual created: employee={employee.pk}, "
+                                f"rule={rule.pk} (zero monthly accrual)"
+                            )
                         )
-                    )
+                    else:
+                        self.stdout.write(
+                            self.style.SUCCESS(
+                                f"Processed: employee={employee.pk}, "
+                                f"rule={rule.pk}, "
+                                f"transaction={accrual_transaction.pk}"
+                            )
+                        )
+
                 except Exception as exc:
                     failed_count += 1
                     self.stderr.write(

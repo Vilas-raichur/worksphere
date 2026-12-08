@@ -6,6 +6,10 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
+from employees.eligibility_services import (
+    create_initial_employee_eligibility,
+)
+
 from accounts.models import Organization, UserProfile
 from employees.models import (
     Branch,
@@ -90,6 +94,10 @@ class MonthlyLeaveAccrualTests(TestCase):
             designation=self.designation,
             branch=self.branch,
             status=Employee.Status.ACTIVE,
+        )
+        create_initial_employee_eligibility(
+            employee=self.employee,
+            effective_from=self.employee.joining_date,
         )
 
         self.accrual_date = date(2027, 3, 31)
@@ -228,22 +236,16 @@ class MonthlyLeaveAccrualTests(TestCase):
         )
 
     def test_department_mismatch_is_rejected(self):
-        self.employee.department = self.other_department
-        self.employee.save(update_fields=["department"])
-
         rule = self.create_rule(
-            department=self.department,
+            department=self.other_department,
         )
 
         with self.assertRaises(ValidationError):
             self.accrue(rule=rule)
 
     def test_designation_mismatch_is_rejected(self):
-        self.employee.designation = self.other_designation
-        self.employee.save(update_fields=["designation"])
-
         rule = self.create_rule(
-            designation=self.designation,
+            designation=self.other_designation,
         )
 
         with self.assertRaises(ValidationError):
@@ -309,3 +311,45 @@ class MonthlyLeaveAccrualTests(TestCase):
             LeaveBalance.objects.count(),
             0,
         )
+
+    def test_current_department_change_does_not_change_historical_policy(self):
+        self.employee.department = self.other_department
+        self.employee.save(update_fields=["department"])
+
+        rule = self.create_rule(
+            department=self.department,
+        )
+
+        transaction = self.accrue(rule=rule)
+
+        self.assertIsNotNone(transaction.pk)
+
+    def test_current_designation_change_does_not_change_historical_policy(self):
+        self.employee.designation = self.other_designation
+        self.employee.save(update_fields=["designation"])
+
+        rule = self.create_rule(
+            designation=self.designation,
+        )
+
+        transaction = self.accrue(rule=rule)
+
+        self.assertIsNotNone(transaction.pk)
+
+    def test_current_employee_type_change_does_not_change_historical_policy(self):
+        self.employee.employee_type = "CONTRACT"
+        self.employee.save(update_fields=["employee_type"])
+
+        rule = self.create_rule(
+            employee_type="FULL_TIME",
+        )
+
+        transaction = self.accrue(rule=rule)
+
+        self.assertIsNotNone(transaction.pk)
+
+    def test_accrual_before_joining_date_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.accrue(
+                accrual_date=date(2025, 12, 31),
+            )

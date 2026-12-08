@@ -5,6 +5,10 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from employees.models import Employee
+from employees.eligibility_services import (
+    get_employee_eligibility_for_date,
+)
+
 from leave_management.models import (
     LeaveBalance,
     LeaveBalanceTransaction,
@@ -163,37 +167,68 @@ def accrue_monthly_leave(
             "The policy version has expired on the accrual date."
         )
 
-    # Confirm that the rule matches the employee.
+    # Validate the rule against the employee's eligibility on the
+    # accrual date, not the employee's current details.
+    eligibility = get_employee_eligibility_for_date(
+        employee=employee,
+        eligibility_date=accrual_date,
+    )
+
+    if eligibility is None:
+        raise ValidationError(
+            "No employee eligibility record exists for the accrual date."
+        )
+
+    if eligibility.organization_id != employee.organization_id:
+        raise ValidationError(
+            "The employee's historical organization does not match "
+            "the employee's current organization."
+        )
+
+    if (
+        policy.organization_id != eligibility.organization_id
+        or rule.leave_type.organization_id != eligibility.organization_id
+    ):
+        raise ValidationError(
+            "The policy, leave type and historical employee eligibility "
+            "must belong to the same organization."
+        )
+
     if (
         rule.department_id is not None
-        and rule.department_id != employee.department_id
+        and rule.department_id != eligibility.department_id
     ):
         raise ValidationError(
             "The selected policy rule does not match "
-            "the employee's department."
+            "the employee's historical department."
         )
 
     if (
         rule.designation_id is not None
-        and rule.designation_id != employee.designation_id
+        and rule.designation_id != eligibility.designation_id
     ):
         raise ValidationError(
             "The selected policy rule does not match "
-            "the employee's designation."
+            "the employee's historical designation."
         )
 
     if (
         rule.employee_type
-        and rule.employee_type != employee.employee_type
+        and rule.employee_type != eligibility.employee_type
     ):
         raise ValidationError(
             "The selected policy rule does not match "
-            "the employee's employment type."
+            "the employee's historical employment type."
+        )
+
+    if accrual_date < eligibility.joining_date:
+        raise ValidationError(
+            "The employee cannot receive accrual before their joining date."
         )
 
     in_probation = (
-        employee.probation_end_date is not None
-        and accrual_date <= employee.probation_end_date
+        eligibility.probation_end_date is not None
+        and accrual_date <= eligibility.probation_end_date
     )
 
     if (

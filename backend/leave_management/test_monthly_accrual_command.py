@@ -34,9 +34,19 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
         self.employee = SimpleNamespace(
             pk=4,
             organization_id=1,
+            department_id=99,
+            designation_id=99,
+            employee_type="CONTRACT",
+            probation_end_date=None,
+            organization=SimpleNamespace(pk=1),
+        )
+
+        self.eligibility = SimpleNamespace(
+            organization_id=1,
+            joining_date=date(2026, 1, 1),
             department_id=1,
             designation_id=1,
-            employee_type="Full Time",
+            employee_type="FULL_TIME",
             probation_end_date=None,
         )
 
@@ -49,6 +59,10 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
 
         self.queryset = FakeEmployeeQuerySet([self.employee])
 
+    @patch(
+        "leave_management.management.commands.process_monthly_accruals."
+        "get_employee_eligibility_for_date"
+    )
     @patch(
         "leave_management.management.commands.process_monthly_accruals."
         "Employee.objects.filter"
@@ -66,8 +80,10 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
         mock_accrue,
         mock_select_rules,
         mock_employee_filter,
+        mock_eligibility,
     ):
         mock_employee_filter.return_value = self.queryset
+        mock_eligibility.return_value = self.eligibility
         mock_select_rules.return_value = {self.rule.pk: self.rule}
 
         output = StringIO()
@@ -82,9 +98,28 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
         )
 
         mock_accrue.assert_not_called()
+
+        mock_select_rules.assert_called_once_with(
+            organization_id=1,
+            allocation_date=date(2026, 11, 30),
+            department_id=1,
+            designation_id=1,
+            employee_type="FULL_TIME",
+            in_probation=False,
+        )
+
+        mock_eligibility.assert_called_once_with(
+            employee=self.employee,
+            eligibility_date=date(2026, 11, 30),
+        )
+
         self.assertIn("WOULD PROCESS", output.getvalue())
         self.assertIn("DRY RUN completed", output.getvalue())
 
+    @patch(
+        "leave_management.management.commands.process_monthly_accruals."
+        "get_employee_eligibility_for_date"
+    )
     @patch(
         "leave_management.management.commands.process_monthly_accruals."
         "Employee.objects.filter"
@@ -102,8 +137,10 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
         mock_accrue,
         mock_select_rules,
         mock_employee_filter,
+        mock_eligibility,
     ):
         mock_employee_filter.return_value = self.queryset
+        mock_eligibility.return_value = self.eligibility
         mock_select_rules.return_value = {self.rule.pk: self.rule}
         mock_accrue.return_value = SimpleNamespace(pk=101)
 
@@ -125,6 +162,10 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
 
     @patch(
         "leave_management.management.commands.process_monthly_accruals."
+        "get_employee_eligibility_for_date"
+    )
+    @patch(
+        "leave_management.management.commands.process_monthly_accruals."
         "Employee.objects.filter"
     )
     @patch(
@@ -140,8 +181,10 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
         mock_accrue,
         mock_select_rules,
         mock_employee_filter,
+        mock_eligibility,
     ):
         mock_employee_filter.return_value = self.queryset
+        mock_eligibility.return_value = self.eligibility
         mock_select_rules.return_value = {self.rule.pk: self.rule}
 
         call_command(
@@ -153,6 +196,46 @@ class MonthlyAccrualCommandTests(SimpleTestCase):
         )
 
         mock_accrue.assert_not_called()
+
+    @patch(
+        "leave_management.management.commands.process_monthly_accruals."
+        "get_employee_eligibility_for_date"
+    )
+    @patch(
+        "leave_management.management.commands.process_monthly_accruals."
+        "Employee.objects.filter"
+    )
+    @patch(
+        "leave_management.management.commands.process_monthly_accruals."
+        "select_applicable_leave_rules"
+    )
+    @patch(
+        "leave_management.management.commands.process_monthly_accruals."
+        "accrue_monthly_leave"
+    )
+    def test_employee_joining_after_accrual_date_is_skipped(
+        self,
+        mock_accrue,
+        mock_select_rules,
+        mock_employee_filter,
+        mock_eligibility,
+    ):
+        mock_employee_filter.return_value = self.queryset
+        mock_eligibility.return_value = None
+
+        output = StringIO()
+
+        call_command(
+            "process_monthly_accruals",
+            accrual_date="2025-12-31",
+            period_start="2025-01-01",
+            period_end="2025-12-31",
+            stdout=output,
+        )
+
+        mock_select_rules.assert_not_called()
+        mock_accrue.assert_not_called()
+        self.assertIn("Skipped", output.getvalue())
 
     def test_month_start_rule_is_due_on_first_day(self):
         rule = SimpleNamespace(accrual_timing="MONTH_START")
