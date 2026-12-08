@@ -189,6 +189,7 @@ class CarryForwardServiceTests(TestCase):
         return reconcile_carry_forward_consumption(
             employee=self.employee,
             leave_type_id=self.leave_type.pk,
+            processing_date=date(2026, 11, 11),
         )
 
     def create_consumption(
