@@ -1,6 +1,8 @@
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 
+from django.db import transaction
+
 from .models import (
     Employee,
     EmployeeDocument,
@@ -930,9 +932,10 @@ class VerifyEmployeeActivationTokenAPIView(APIView):
 
     def verify_token(self, raw_token):
         try:
-            activation_token = (
-                get_valid_employee_activation_token(raw_token)
-            )
+            with transaction.atomic():
+                activation_token = (
+                    get_valid_employee_activation_token(raw_token)
+                )
         except ValueError as exc:
             return Response(
                 {"error": str(exc)},

@@ -816,90 +816,92 @@ def resend_employee_activation_notification(
 
 
 
-@transaction.atomic
 def verify_employee_activation_otp(
     raw_token,
     onboarding_reference,
     otp_code,
 ):
-    activation_token = get_valid_employee_activation_token(
-        raw_token
-    )
+    error_message = None
+    otp_record = None
 
-    employee = activation_token.employee
-
-    if employee.onboarding_reference != onboarding_reference:
-        raise ValueError(
-            "Activation token and onboarding reference do not match."
+    with transaction.atomic():
+        activation_token = get_valid_employee_activation_token(
+            raw_token
         )
 
-    otp_record = (
-        EmployeeActivationOTP.objects
-        .filter(
-            activation_token=activation_token,
-            channel=EmployeeActivationOTP.Channel.EMAIL,
-            verified_at__isnull=True,
-            invalidated_at__isnull=True,
-        )
-        .order_by("-created_at")
-        .first()
-    )
+        employee = activation_token.employee
 
-    if otp_record is None:
-        raise ValueError(
-            "No active OTP exists for this activation request."
-        )
+        if employee.onboarding_reference != onboarding_reference:
+            raise ValueError(
+                "Activation token and onboarding reference do not match."
+            )
 
-    if otp_record.expires_at <= timezone.now():
-        otp_record.invalidated_at = timezone.now()
-        otp_record.save(
-            update_fields=[
-                "invalidated_at",
-            ]
-        )
-        raise ValueError(
-            "OTP has expired."
+        otp_record = (
+            EmployeeActivationOTP.objects
+            .select_for_update()
+            .filter(
+                activation_token=activation_token,
+                channel=EmployeeActivationOTP.Channel.EMAIL,
+                verified_at__isnull=True,
+                invalidated_at__isnull=True,
+            )
+            .order_by("-created_at")
+            .first()
         )
 
-    if otp_record.attempts >= ACTIVATION_OTP_MAX_ATTEMPTS:
-        otp_record.invalidated_at = timezone.now()
-        otp_record.save(
-            update_fields=[
-                "invalidated_at",
-            ]
-        )
-        raise ValueError(
-            "Maximum OTP attempts exceeded."
-        )
+        if otp_record is None:
+            raise ValueError(
+                "No active OTP exists for this activation request."
+            )
 
-    otp_record.attempts += 1
+        now = timezone.now()
 
-    if not check_password(
-        otp_code,
-        otp_record.code_hash,
-    ):
-        if otp_record.attempts >= ACTIVATION_OTP_MAX_ATTEMPTS:
-            otp_record.invalidated_at = timezone.now()
+        if otp_record.expires_at <= now:
+            otp_record.invalidated_at = now
+            otp_record.save(
+                update_fields=["invalidated_at"]
+            )
+            error_message = "OTP has expired."
 
-        otp_record.save(
-            update_fields=[
-                "attempts",
-                "invalidated_at",
-            ]
-        )
+        elif otp_record.attempts >= ACTIVATION_OTP_MAX_ATTEMPTS:
+            otp_record.invalidated_at = now
+            otp_record.save(
+                update_fields=["invalidated_at"]
+            )
+            error_message = "Maximum OTP attempts exceeded."
 
-        raise ValueError(
-            "Invalid OTP."
-        )
+        else:
+            otp_record.attempts += 1
 
-    otp_record.verified_at = timezone.now()
+            if not check_password(
+                otp_code,
+                otp_record.code_hash,
+            ):
+                if otp_record.attempts >= ACTIVATION_OTP_MAX_ATTEMPTS:
+                    otp_record.invalidated_at = now
 
-    otp_record.save(
-        update_fields=[
-            "attempts",
-            "verified_at",
-        ]
-    )
+                otp_record.save(
+                    update_fields=[
+                        "attempts",
+                        "invalidated_at",
+                    ]
+                )
+
+                error_message = "Invalid OTP."
+
+            else:
+                otp_record.verified_at = now
+                otp_record.save(
+                    update_fields=[
+                        "attempts",
+                        "verified_at",
+                    ]
+                )
+
+    # Raise only after the transaction commits. This preserves failed
+    # attempts and invalidation timestamps instead of rolling them back.
+    if error_message:
+        raise ValueError(error_message)
 
     return otp_record
 
@@ -920,10 +922,10 @@ def create_employee_activation_otp(
             "Activation token and onboarding reference do not match."
         )
 
+    # Invalidate every previous active OTP, including verified OTPs.
     EmployeeActivationOTP.objects.filter(
         activation_token=activation_token,
         channel=EmployeeActivationOTP.Channel.EMAIL,
-        verified_at__isnull=True,
         invalidated_at__isnull=True,
     ).update(
         invalidated_at=timezone.now()
@@ -952,76 +954,153 @@ def create_employee_activation_otp(
     return otp_record
 
 
-@transaction.atomic
 def activate_employee_account(
     raw_token,
     onboarding_reference,
 ):
-    activation_token = get_valid_employee_activation_token(
-        raw_token
-    )
+    error_message = None
+    employee = None
+    activation_token = None
 
-    employee = activation_token.employee
-
-    if employee.onboarding_reference != onboarding_reference:
-        raise ValueError(
-            "Activation token and onboarding reference do not match."
+    with transaction.atomic():
+        activation_token = get_valid_employee_activation_token(
+            raw_token
         )
 
-    otp_record = (
-        EmployeeActivationOTP.objects
-        .filter(
-            activation_token=activation_token,
-            channel=EmployeeActivationOTP.Channel.EMAIL,
-            verified_at__isnull=False,
-            invalidated_at__isnull=True,
-        )
-        .order_by("-created_at")
-        .first()
-    )
+        employee = activation_token.employee
 
-    if otp_record is None:
-        raise ValueError(
-            "Activation OTP must be verified before creating a password."
+        if employee.onboarding_reference != onboarding_reference:
+            raise ValueError(
+                "Activation token and onboarding reference do not match."
+            )
+
+        otp_record = (
+            EmployeeActivationOTP.objects
+            .select_for_update()
+            .filter(
+                activation_token=activation_token,
+                channel=EmployeeActivationOTP.Channel.EMAIL,
+                verified_at__isnull=False,
+                invalidated_at__isnull=True,
+            )
+            .order_by("-created_at")
+            .first()
         )
 
-    if employee.user.is_active:
-        raise ValueError(
-            "Employee account is already active."
-        )
+        if otp_record is None:
+            raise ValueError(
+                "Activation OTP must be verified before creating a password."
+            )
+
+        if otp_record.expires_at <= timezone.now():
+            otp_record.invalidated_at = timezone.now()
+            otp_record.save(
+                update_fields=["invalidated_at"]
+            )
+            error_message = (
+                "Activation OTP has expired. Request a new OTP."
+            )
+
+        elif employee.user.is_active:
+            raise ValueError(
+                "Employee account is already active."
+            )
+
+    # The invalidation has committed before the error is raised.
+    if error_message:
+        raise ValueError(error_message)
 
     return employee, activation_token
 
 
 
-@transaction.atomic
 def set_employee_activation_password(
     raw_token,
     onboarding_reference,
     password,
 ):
+    # First validate the activation and commit any expired-OTP
+    # invalidation before proceeding.
     employee, activation_token = activate_employee_account(
         raw_token=raw_token,
         onboarding_reference=onboarding_reference,
     )
 
-    user = employee.user
+    error_message = None
 
-    user.set_password(password)
-    user.is_active = True
-    user.save(
-        update_fields=[
-            "password",
-            "is_active",
-        ]
-    )
+    with transaction.atomic():
+        # Reacquire the locks and validate again. This protects against
+        # another request changing activation state between validation
+        # and password creation.
+        activation_token = get_valid_employee_activation_token(
+            raw_token
+        )
 
-    activation_token.used_at = timezone.now()
-    activation_token.save(
-        update_fields=[
-            "used_at",
-        ]
-    )
+        employee = activation_token.employee
+
+        if employee.onboarding_reference != onboarding_reference:
+            raise ValueError(
+                "Activation token and onboarding reference do not match."
+            )
+
+        otp_record = (
+            EmployeeActivationOTP.objects
+            .select_for_update()
+            .filter(
+                activation_token=activation_token,
+                channel=EmployeeActivationOTP.Channel.EMAIL,
+                verified_at__isnull=False,
+                invalidated_at__isnull=True,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+
+        if otp_record is None:
+            raise ValueError(
+                "Activation OTP must be verified before creating a password."
+            )
+
+        now = timezone.now()
+
+        if otp_record.expires_at <= now:
+            otp_record.invalidated_at = now
+            otp_record.save(
+                update_fields=["invalidated_at"]
+            )
+            error_message = (
+                "Activation OTP has expired. Request a new OTP."
+            )
+
+        elif employee.user.is_active:
+            raise ValueError(
+                "Employee account is already active."
+            )
+
+        else:
+            user = employee.user
+            user.set_password(password)
+            user.is_active = True
+            user.save(
+                update_fields=["password", "is_active"]
+            )
+
+            activation_token.used_at = now
+            activation_token.save(
+                update_fields=["used_at"]
+            )
+
+            EmployeeActivationOTP.objects.filter(
+                activation_token=activation_token,
+                channel=EmployeeActivationOTP.Channel.EMAIL,
+                verified_at__isnull=False,
+                invalidated_at__isnull=True,
+            ).update(
+                invalidated_at=now
+            )
+
+    if error_message:
+        raise ValueError(error_message)
 
     return employee
 
@@ -1317,6 +1396,7 @@ def get_valid_employee_activation_token(raw_token):
 
     activation_token = (
         EmployeeActivationToken.objects
+        .select_for_update()
         .select_related("employee", "employee__user")
         .filter(
             token_hash=token_hash,
