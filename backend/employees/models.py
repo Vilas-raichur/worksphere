@@ -2,93 +2,113 @@ from django.db import models
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
+
 class Department(models.Model):
-    name = models.CharField(
-        max_length=100,
-        unique=True
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.PROTECT,
+        related_name="departments",
     )
 
-    code = models.CharField(
-        max_length=20,
-        unique=True
-    )
+    name = models.CharField(max_length=100)
 
-    is_active = models.BooleanField(
-        default=True
-    )
+    code = models.CharField(max_length=20)
 
-    created_at = models.DateTimeField(
-        auto_now_add=True
-    )
+    is_active = models.BooleanField(default=True)
 
-    updated_at = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "name"],
+                name="uniq_dept_org_name",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "code"],
+                name="uniq_dept_org_code",
+            ),
+        ]
 
     def __str__(self):
         return self.name
+
+
 
 
 class Designation(models.Model):
-    name = models.CharField(
-        max_length=100,
-        unique=True
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.PROTECT,
+        related_name="designations",
     )
 
-    code = models.CharField(
-        max_length=20,
-        unique=True
-    )
+    name = models.CharField(max_length=100)
 
-    is_active = models.BooleanField(
-        default=True
-    )
+    code = models.CharField(max_length=20)
 
-    created_at = models.DateTimeField(
-        auto_now_add=True
-    )
+    is_active = models.BooleanField(default=True)
 
-    updated_at = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "name"],
+                name="uniq_desig_org_name",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "code"],
+                name="uniq_desig_org_code",
+            ),
+        ]
 
     def __str__(self):
         return self.name
 
 
+
+
 class Branch(models.Model):
-    name = models.CharField(
-        max_length=100,
-        unique=True
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.PROTECT,
+        related_name="branches",
     )
 
-    code = models.CharField(
-        max_length=20,
-        unique=True
-    )
+    name = models.CharField(max_length=100)
 
-    state = models.CharField(
-        max_length=100
-    )
+    code = models.CharField(max_length=20)
 
-    city = models.CharField(
-        max_length=100
-    )
+    state = models.CharField(max_length=100)
 
-    is_active = models.BooleanField(
-        default=True
-    )
+    city = models.CharField(max_length=100)
 
-    created_at = models.DateTimeField(
-        auto_now_add=True
-    )
+    is_active = models.BooleanField(default=True)
 
-    updated_at = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "name"],
+                name="uniq_branch_org_name",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "code"],
+                name="uniq_branch_org_code",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.name} ({self.code})"
+
 
 class DepartmentApprover(models.Model):
     organization = models.ForeignKey(
@@ -769,34 +789,42 @@ class OnboardingCorrectionItem(models.Model):
 
         
 
+
 class EmployeeIDConfiguration(models.Model):
-    pattern = models.CharField(
-        max_length=200
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.PROTECT,
+        related_name="employee_id_configurations",
     )
 
-    is_active = models.BooleanField(
-        default=True
-    )
+    pattern = models.CharField(max_length=200)
 
-    created_at = models.DateTimeField(
-        auto_now_add=True
-    )
+    is_active = models.BooleanField(default=True)
 
-    updated_at = models.DateTimeField(
-        auto_now=True
-    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
 
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
-        related_name="created_employee_id_configurations"
+        related_name="created_employee_id_configurations",
     )
 
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
-        related_name="updated_employee_id_configurations"
+        related_name="updated_employee_id_configurations",
     )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization"],
+                condition=models.Q(is_active=True),
+                name="uniq_active_empid_config_org",
+            ),
+        ]
 
     def clean(self):
         from .services import validate_employee_id_pattern
@@ -808,17 +836,33 @@ class EmployeeIDConfiguration(models.Model):
 
 
 
+
+
 class EmployeeIDSequence(models.Model):
-    last_number = models.PositiveIntegerField(
-        default=0
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.PROTECT,
+        related_name="employee_id_sequences",
     )
 
-    updated_at = models.DateTimeField(
-        auto_now=True
-    )
+    last_number = models.PositiveIntegerField(default=0)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization"],
+                name="uniq_empid_sequence_org",
+            ),
+        ]
 
     def __str__(self):
-        return f"Last Employee ID Sequence: {self.last_number}"
+        return (
+            f"{self.organization_id} - "
+            f"Last Employee ID Sequence: {self.last_number}"
+        )
+
 
 
 

@@ -53,16 +53,19 @@ class OnboardingLeaveIntegrationTests(TestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="Integration Department",
             code="ONBINTDEPT",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="Integration Developer",
             code="ONBINTDES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="Integration Branch",
             code="ONBINTBR",
             state="Karnataka",
@@ -122,6 +125,7 @@ class OnboardingLeaveIntegrationTests(TestCase):
         # 5. Employee ID configuration
         # ---------------------------------------------------------
         self.id_configuration = EmployeeIDConfiguration.objects.create(
+            organization=self.organization,
             pattern="{COMPANY}-{SEQUENCE}",
             is_active=True,
             created_by=self.hr_user,

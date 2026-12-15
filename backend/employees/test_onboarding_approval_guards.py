@@ -18,6 +18,11 @@ class ApproveEmployeeOnboardingGuardTests(TestCase):
             status=Employee.Status.PENDING_APPROVAL,
             employee_id=employee_id,
             employee_id_configuration=None,
+            organization=SimpleNamespace(
+                pk=1,
+                id=1,
+                code="WS",
+            ),
             organization_id=1,
             user_id=10,
             user=SimpleNamespace(is_active=account_active),
@@ -155,7 +160,10 @@ class ApproveEmployeeOnboardingGuardTests(TestCase):
             document_requirement_id=1,
             status=EmployeeDocument.Status.VERIFIED,
         )
-        configuration = object()
+        configuration = SimpleNamespace(
+            pk=1,
+            organization_id=1,
+        )
 
         with (
             patch(
@@ -194,5 +202,8 @@ class ApproveEmployeeOnboardingGuardTests(TestCase):
             configuration,
         )
         self.assertEqual(employee.status, Employee.Status.ACTIVE)
-        generate_id.assert_called_once_with(employee)
+        generate_id.assert_called_once_with(
+            employee,
+            configuration=configuration,
+        )
         employee.save.assert_called_once()

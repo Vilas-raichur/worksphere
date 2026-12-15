@@ -514,10 +514,21 @@ class OnboardingCorrectionRequestCreateAPIView(APIView):
 
         if onboarding_reference:
             try:
-                employee = Employee.objects.get(
-                    onboarding_reference=onboarding_reference
+                profile = request.user.worksphere_profile
+            except UserProfile.DoesNotExist:
+                return Response(
+                    {
+                        "error": "The authenticated user is not configured as a WorkSphere user."
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
                 )
-            except Employee.DoesNotExist:
+
+            employee = Employee.objects.filter(
+                onboarding_reference=onboarding_reference,
+                organization_id=profile.organization_id,
+            ).first()
+
+            if employee is None:
                 return Response(
                     {
                         "error": "Employee with this onboarding reference does not exist."
@@ -583,11 +594,7 @@ class StartOnboardingCorrectionsAPIView(APIView):
         )
         serializer.is_valid(raise_exception=True)
 
-        employee = Employee.objects.get(
-            onboarding_reference=serializer.validated_data[
-                "onboarding_reference"
-            ]
-        )
+        employee = serializer.validated_data["employee"]
 
         employee = start_onboarding_corrections(employee)
 
@@ -610,11 +617,7 @@ class ResubmitOnboardingAPIView(APIView):
         )
         serializer.is_valid(raise_exception=True)
 
-        employee = Employee.objects.get(
-            onboarding_reference=serializer.validated_data[
-                "onboarding_reference"
-            ]
-        )
+        employee = serializer.validated_data["employee"]
 
         correction_request = resubmit_onboarding_after_corrections(
             employee
@@ -641,9 +644,7 @@ class ResolveOnboardingCorrectionItemAPIView(APIView):
         )
         serializer.is_valid(raise_exception=True)
 
-        correction_item = OnboardingCorrectionItem.objects.get(
-            id=serializer.validated_data["correction_item_id"]
-        )
+        correction_item = serializer.validated_data["correction_item"]
 
         try:
             correction_item = resolve_onboarding_correction_item(
@@ -685,9 +686,7 @@ class VerifyOnboardingCorrectionAPIView(APIView):
         )
         serializer.is_valid(raise_exception=True)
 
-        correction_request = OnboardingCorrectionRequest.objects.get(
-            id=serializer.validated_data["correction_request_id"]
-        )
+        correction_request = serializer.validated_data["correction_request"]
 
         try:
             employee = verify_onboarding_correction_request(
@@ -765,6 +764,7 @@ class RequestEmployeeActivationOTPAPIView(APIView):
         )
 
 
+
 class ResendEmployeeActivationAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -775,11 +775,8 @@ class ResendEmployeeActivationAPIView(APIView):
         )
         serializer.is_valid(raise_exception=True)
 
-        employee = Employee.objects.get(
-            onboarding_reference=serializer.validated_data[
-                "onboarding_reference"
-            ]
-        )
+        # Use the organization-scoped employee validated by the serializer.
+        employee = serializer.validated_data["employee"]
 
         try:
             resend_employee_activation_notification(
@@ -807,6 +804,7 @@ class ResendEmployeeActivationAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
 
 
 class SetEmployeeActivationPasswordAPIView(APIView):
@@ -1022,11 +1020,7 @@ class ApproveOnboardingAPIView(APIView):
         )
         serializer.is_valid(raise_exception=True)
 
-        employee = Employee.objects.get(
-            onboarding_reference=serializer.validated_data[
-                "onboarding_reference"
-            ]
-        )
+        employee = serializer.validated_data["employee"]
 
         try:
             employee = approve_employee_onboarding(

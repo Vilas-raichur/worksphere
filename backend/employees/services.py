@@ -168,15 +168,30 @@ def _notify_assigned_onboarding_hr(
 
 
 
+
 @transaction.atomic
-def get_next_employee_id_sequence():
-    sequence, created = EmployeeIDSequence.objects.select_for_update().get_or_create(
-        id=1,
-        defaults={"last_number": 0}
+def get_next_employee_id_sequence(organization):
+    if organization is None or organization.pk is None:
+        raise ValueError(
+            "A valid organization is required to generate an Employee ID."
+        )
+
+    sequence, created = (
+        EmployeeIDSequence.objects
+        .select_for_update()
+        .get_or_create(
+            organization=organization,
+            defaults={"last_number": 0},
+        )
     )
 
     sequence.last_number += 1
-    sequence.save(update_fields=["last_number", "updated_at"])
+    sequence.save(
+        update_fields=[
+            "last_number",
+            "updated_at",
+        ]
+    )
 
     return sequence.last_number
 
@@ -236,28 +251,57 @@ def validate_employee_id_pattern(pattern):
 
 
 
-def get_active_employee_id_configuration():
+
+
+def get_active_employee_id_configuration(organization):
+    if organization is None or organization.pk is None:
+        raise ValueError(
+            "An organization is required to retrieve Employee ID configuration."
+        )
+
     return (
         EmployeeIDConfiguration.objects
-        .filter(is_active=True)
+        .filter(
+            organization=organization,
+            is_active=True,
+        )
         .order_by("-updated_at")
         .first()
     )
 
 
+def build_employee_id(
+    employee,
+    sequence_number,
+    configuration=None,
+):
+    if employee.organization_id is None:
+        raise ValueError(
+            "Employee must belong to an organization "
+            "before generating a permanent Employee ID."
+        )
 
-def build_employee_id(employee, sequence_number):
-    configuration = get_active_employee_id_configuration()
+    if configuration is None:
+        configuration = get_active_employee_id_configuration(
+            employee.organization
+        )
 
     if configuration is None:
         raise ValueError(
-            "No active Employee ID configuration has been configured."
+            "No active Employee ID configuration has been configured "
+            "for this organization."
+        )
+
+    if configuration.organization_id != employee.organization_id:
+        raise ValueError(
+            "Employee ID configuration does not belong "
+            "to the employee's organization."
         )
 
     pattern = configuration.pattern
 
     replacements = {
-        "{COMPANY}": "WS",
+        "{COMPANY}": employee.organization.code,
         "{STATE}": employee.branch.state,
         "{CITY}": employee.branch.city,
         "{BRANCH}": employee.branch.code,
@@ -270,21 +314,91 @@ def build_employee_id(employee, sequence_number):
     for placeholder, value in replacements.items():
         pattern = pattern.replace(
             placeholder,
-            value
+            value,
         )
 
     return pattern
 
 
-
 @transaction.atomic
-def generate_employee_id(employee):
-    sequence_number = get_next_employee_id_sequence()
+def generate_employee_id(
+    employee,
+    configuration=None,
+):
+    if employee.organization_id is None:
+        raise ValueError(
+            "Employee must belong to an organization "
+            "before generating a permanent Employee ID."
+        )
+
+    if configuration is None:
+        configuration = get_active_employee_id_configuration(
+            employee.organization
+        )
+
+    if configuration is None:
+        raise ValueError(
+            "No active Employee ID configuration has been configured "
+            "for this organization."
+        )
+
+    if configuration.organization_id != employee.organization_id:
+        raise ValueError(
+            "Employee ID configuration does not belong "
+            "to the employee's organization."
+        )
+
+    sequence_number = get_next_employee_id_sequence(
+        employee.organization
+    )
 
     return build_employee_id(
         employee,
-        sequence_number
+        sequence_number,
+        configuration=configuration,
     )
+
+
+
+def _validate_employee_organization_relations(
+    *,
+    organization,
+    department,
+    designation,
+    branch,
+    manager=None,
+):
+    if organization is None or organization.pk is None:
+        raise ValueError(
+            "A valid organization is required to create an employee."
+        )
+
+    related_records = (
+        ("Department", department),
+        ("Designation", designation),
+        ("Branch", branch),
+    )
+
+    for label, record in related_records:
+        if record is None:
+            raise ValueError(
+                f"{label} is required to create an employee."
+            )
+
+        if record.organization_id != organization.pk:
+            raise ValueError(
+                f"The selected {label.lower()} does not belong "
+                "to the user's organization."
+            )
+
+    if (
+        manager is not None
+        and manager.organization_id != organization.pk
+    ):
+        raise ValueError(
+            "The selected manager does not belong "
+            "to the user's organization."
+        )
 
 
 @transaction.atomic
@@ -324,10 +438,23 @@ def create_employee(
             "employee onboarding records."
         )
 
+    if user_profile.organization_id is None:
+        raise ValueError(
+            "The WorkSphere user must belong to an organization."
+        )
+
     if not user_profile.organization.is_active:
         raise ValueError(
             "The user's organization is not active."
         )
+
+    _validate_employee_organization_relations(
+        organization=user_profile.organization,
+        department=department,
+        designation=designation,
+        branch=branch,
+        manager=manager,
+    )
 
     onboarding_reference = get_next_onboarding_reference()
 
@@ -601,16 +728,38 @@ def can_manage_employee_activation(employee, user):
     ).exists()
 
 
+
 @transaction.atomic
 def verify_employee_document(
     document_id,
     verified_by,
 ):
+    # Get the verifier's organization.
+    # A user without a WorkSphere profile cannot access documents.
+    try:
+        profile = verified_by.worksphere_profile
+    except AttributeError:
+        raise ValueError(
+            "Employee document does not exist."
+        )
+
+    organization_id = profile.organization_id
+
+    if organization_id is None:
+        raise ValueError(
+            "Employee document does not exist."
+        )
+
+    # Retrieve the document only if its employee belongs
+    # to the verifier's organization.
     try:
         document = (
             EmployeeDocument.objects
             .select_related("employee", "document_requirement")
-            .get(id=document_id)
+            .get(
+                id=document_id,
+                employee__organization_id=organization_id,
+            )
         )
     except EmployeeDocument.DoesNotExist:
         raise ValueError(
@@ -619,6 +768,7 @@ def verify_employee_document(
 
     employee = document.employee
 
+    # Preserve the existing authorization check.
     if not can_verify_employee_document(
         employee,
         verified_by,
@@ -627,6 +777,7 @@ def verify_employee_document(
             "You are not authorized to verify this employee document."
         )
 
+    # Preserve existing verification rules.
     if document.status == EmployeeDocument.Status.VERIFIED:
         raise ValueError(
             "Employee document is already verified."
@@ -668,6 +819,7 @@ def verify_employee_document(
         )
 
     return document
+
 
 
 @transaction.atomic
@@ -1497,15 +1649,22 @@ def approve_employee_onboarding(
             + ", ".join(unverified_documents)
         )
 
-    configuration = get_active_employee_id_configuration()
+    configuration = get_active_employee_id_configuration(
+        employee.organization
+    )
 
     if configuration is None:
         raise ValueError(
-            "No active Employee ID configuration has been configured."
+            "No active Employee ID configuration has been configured "
+            "for this organization."
         )
 
     # Generate the permanent ID only after every approval check succeeds.
-    employee.employee_id = generate_employee_id(employee)
+    employee.employee_id = generate_employee_id(
+        employee,
+        configuration=configuration,
+    )
+
     employee.employee_id_configuration = configuration
     employee.status = Employee.Status.ACTIVE
     employee.updated_by = approved_by

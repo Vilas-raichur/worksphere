@@ -1,7 +1,13 @@
 from rest_framework import serializers
 from django.contrib.auth.password_validation import validate_password
+
+from accounts.models import UserProfile
+
 from .models import (
     Employee,
+    Department,
+    Designation,
+    Branch,
     OnboardingCorrectionItem,
     OnboardingCorrectionRequest,
     EmployeeOnboardingDetails,
@@ -13,7 +19,38 @@ from .services import (
 )
 
 
+def get_request_organization_id(request):
+    if request is None or not request.user.is_authenticated:
+        return None
+
+    try:
+        profile = request.user.worksphere_profile
+    except UserProfile.DoesNotExist:
+        return None
+
+    return profile.organization_id
+
+
+
 class EmployeeCreateSerializer(serializers.ModelSerializer):
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.none()
+    )
+
+    designation = serializers.PrimaryKeyRelatedField(
+        queryset=Designation.objects.none()
+    )
+
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.none()
+    )
+
+    manager = serializers.PrimaryKeyRelatedField(
+        queryset=Employee.objects.none(),
+        required=False,
+        allow_null=True,
+    )
+
     class Meta:
         model = Employee
         fields = [
@@ -30,6 +67,39 @@ class EmployeeCreateSerializer(serializers.ModelSerializer):
             "manager",
         ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        request = self.context.get("request")
+        organization_id = get_request_organization_id(request)
+
+        if organization_id is None:
+            return
+
+        self.fields["department"].queryset = (
+            Department.objects.filter(
+                organization_id=organization_id
+            )
+        )
+
+        self.fields["designation"].queryset = (
+            Designation.objects.filter(
+                organization_id=organization_id
+            )
+        )
+
+        self.fields["branch"].queryset = (
+            Branch.objects.filter(
+                organization_id=organization_id
+            )
+        )
+
+        self.fields["manager"].queryset = (
+            Employee.objects.filter(
+                organization_id=organization_id
+            )
+        )
+
     def create(self, validated_data):
         request = self.context["request"]
 
@@ -37,14 +107,6 @@ class EmployeeCreateSerializer(serializers.ModelSerializer):
             **validated_data,
             created_by=request.user,
         )
-from .models import (
-    Employee,
-    OnboardingCorrectionItem,
-)
-from .services import (
-    create_employee,
-    create_onboarding_correction_request,
-)
 
 
 class OnboardingCorrectionItemSerializer(serializers.Serializer):
@@ -62,17 +124,32 @@ class OnboardingCorrectionRequestCreateSerializer(serializers.Serializer):
         many=True
     )
 
-    def validate_onboarding_reference(self, value):
-        try:
-            Employee.objects.get(
-                onboarding_reference=value
-            )
-        except Employee.DoesNotExist:
+    def validate(self, attrs):
+        request = self.context.get("request")
+        organization_id = get_request_organization_id(request)
+
+        if organization_id is None:
             raise serializers.ValidationError(
-                "Employee with this onboarding reference does not exist."
+                "The authenticated user is not linked to an organization."
             )
 
-        return value
+        employee = Employee.objects.filter(
+            onboarding_reference=attrs["onboarding_reference"],
+            organization_id=organization_id,
+        ).first()
+
+        if employee is None:
+            raise serializers.ValidationError(
+                {
+                    "onboarding_reference": (
+                        "Employee with this onboarding reference "
+                        "does not exist."
+                    )
+                }
+            )
+
+        attrs["employee"] = employee
+        return attrs
 
     def validate_correction_items(self, value):
         if not value:
@@ -85,9 +162,7 @@ class OnboardingCorrectionRequestCreateSerializer(serializers.Serializer):
     def create(self, validated_data):
         request = self.context["request"]
 
-        employee = Employee.objects.get(
-            onboarding_reference=validated_data["onboarding_reference"]
-        )
+        employee = validated_data.pop("employee")
 
         return create_onboarding_correction_request(
             employee=employee,
@@ -166,25 +241,27 @@ class SubmitOnboardingSerializer(serializers.Serializer):
 class StartOnboardingCorrectionsSerializer(serializers.Serializer):
     onboarding_reference = serializers.CharField(max_length=20)
 
-    def validate_onboarding_reference(self, value):
-        try:
-            employee = Employee.objects.get(
-                onboarding_reference=value
-            )
-        except Employee.DoesNotExist:
-            raise serializers.ValidationError(
-                "Employee with this onboarding reference does not exist."
-            )
-
+    def validate(self, attrs):
         request = self.context.get("request")
 
-        if (
-            request is None
-            or not request.user.is_authenticated
-            or employee.user_id != request.user.id
-        ):
+        if request is None or not request.user.is_authenticated:
             raise serializers.ValidationError(
-                "The onboarding reference does not belong to the authenticated employee."
+                "Authentication is required."
+            )
+
+        employee = Employee.objects.filter(
+            onboarding_reference=attrs["onboarding_reference"],
+            user=request.user,
+        ).first()
+
+        if employee is None:
+            raise serializers.ValidationError(
+                {
+                    "onboarding_reference": (
+                        "The onboarding reference does not belong "
+                        "to the authenticated employee."
+                    )
+                }
             )
 
         if employee.status != Employee.Status.CHANGES_REQUIRED:
@@ -192,31 +269,34 @@ class StartOnboardingCorrectionsSerializer(serializers.Serializer):
                 "Employee is not in a state that requires corrections."
             )
 
-        return value
+        attrs["employee"] = employee
+        return attrs
 
 
 class ResubmitOnboardingSerializer(serializers.Serializer):
     onboarding_reference = serializers.CharField(max_length=20)
 
-    def validate_onboarding_reference(self, value):
-        try:
-            employee = Employee.objects.get(
-                onboarding_reference=value
-            )
-        except Employee.DoesNotExist:
-            raise serializers.ValidationError(
-                "Employee with this onboarding reference does not exist."
-            )
-
+    def validate(self, attrs):
         request = self.context.get("request")
 
-        if (
-            request is None
-            or not request.user.is_authenticated
-            or employee.user_id != request.user.id
-        ):
+        if request is None or not request.user.is_authenticated:
             raise serializers.ValidationError(
-                "The onboarding reference does not belong to the authenticated employee."
+                "Authentication is required."
+            )
+
+        employee = Employee.objects.filter(
+            onboarding_reference=attrs["onboarding_reference"],
+            user=request.user,
+        ).first()
+
+        if employee is None:
+            raise serializers.ValidationError(
+                {
+                    "onboarding_reference": (
+                        "The onboarding reference does not belong "
+                        "to the authenticated employee."
+                    )
+                }
             )
 
         if employee.status != Employee.Status.ONBOARDING_IN_PROGRESS:
@@ -224,18 +304,30 @@ class ResubmitOnboardingSerializer(serializers.Serializer):
                 "Employee must be in onboarding progress before resubmission."
             )
 
-        return value
+        attrs["employee"] = employee
+        return attrs
 
 
 class VerifyOnboardingCorrectionSerializer(serializers.Serializer):
     correction_request_id = serializers.IntegerField()
 
-    def validate_correction_request_id(self, value):
-        try:
-            correction_request = OnboardingCorrectionRequest.objects.get(
-                id=value
+    def validate(self, attrs):
+        request = self.context.get("request")
+        organization_id = get_request_organization_id(request)
+
+        if organization_id is None:
+            raise serializers.ValidationError(
+                "The authenticated user is not linked to an organization."
             )
-        except OnboardingCorrectionRequest.DoesNotExist:
+
+        correction_request = (
+            OnboardingCorrectionRequest.objects.filter(
+                id=attrs["correction_request_id"],
+                employee__organization_id=organization_id,
+            ).first()
+        )
+
+        if correction_request is None:
             raise serializers.ValidationError(
                 "Correction request does not exist."
             )
@@ -247,7 +339,8 @@ class VerifyOnboardingCorrectionSerializer(serializers.Serializer):
                 "Correction request is not pending verification."
             )
 
-        return value
+        attrs["correction_request"] = correction_request
+        return attrs
 
 
 class EmployeeDocumentVerificationSerializer(serializers.Serializer):
@@ -257,14 +350,28 @@ class EmployeeDocumentVerificationSerializer(serializers.Serializer):
 class ApproveOnboardingSerializer(serializers.Serializer):
     onboarding_reference = serializers.CharField(max_length=20)
 
-    def validate_onboarding_reference(self, value):
-        try:
-            employee = Employee.objects.get(
-                onboarding_reference=value
-            )
-        except Employee.DoesNotExist:
+    def validate(self, attrs):
+        request = self.context.get("request")
+        organization_id = get_request_organization_id(request)
+
+        if organization_id is None:
             raise serializers.ValidationError(
-                "Employee with this onboarding reference does not exist."
+                "The authenticated user is not linked to an organization."
+            )
+
+        employee = Employee.objects.filter(
+            onboarding_reference=attrs["onboarding_reference"],
+            organization_id=organization_id,
+        ).first()
+
+        if employee is None:
+            raise serializers.ValidationError(
+                {
+                    "onboarding_reference": (
+                        "Employee with this onboarding reference "
+                        "does not exist."
+                    )
+                }
             )
 
         if employee.status != Employee.Status.PENDING_APPROVAL:
@@ -272,7 +379,8 @@ class ApproveOnboardingSerializer(serializers.Serializer):
                 "Employee onboarding is not pending approval."
             )
 
-        return value
+        attrs["employee"] = employee
+        return attrs
 
 
 class EmployeeOnboardingDetailsSerializer(
@@ -363,18 +471,37 @@ class VerifyEmployeeActivationTokenSerializer(serializers.Serializer):
     )
 
 
+
 class ResendEmployeeActivationSerializer(serializers.Serializer):
     onboarding_reference = serializers.CharField(max_length=20)
 
-    def validate_onboarding_reference(self, value):
+    def validate(self, attrs):
+        request = self.context.get("request")
+
+        organization_id = get_request_organization_id(request)
+
+        if organization_id is None:
+            raise serializers.ValidationError({
+                "onboarding_reference": (
+                    "Employee with this onboarding reference does not exist."
+                )
+            })
+
         try:
-            employee = Employee.objects.get(
-                onboarding_reference=value
+            employee = (
+                Employee.objects
+                .select_related("user")
+                .get(
+                    onboarding_reference=attrs["onboarding_reference"],
+                    organization_id=organization_id,
+                )
             )
         except Employee.DoesNotExist:
-            raise serializers.ValidationError(
-                "Employee with this onboarding reference does not exist."
-            )
+            raise serializers.ValidationError({
+                "onboarding_reference": (
+                    "Employee with this onboarding reference does not exist."
+                )
+            })
 
         if employee.status != Employee.Status.PENDING_ONBOARDING:
             raise serializers.ValidationError(
@@ -391,7 +518,10 @@ class ResendEmployeeActivationSerializer(serializers.Serializer):
                 "Employee account is already active."
             )
 
-        return value
+        attrs["employee"] = employee
+
+        return attrs
+
 
 
 class RequestEmployeeActivationOTPSerializer(serializers.Serializer):
@@ -465,14 +595,26 @@ class SetEmployeeActivationPasswordSerializer(
 class ResolveOnboardingCorrectionItemSerializer(serializers.Serializer):
     correction_item_id = serializers.IntegerField()
 
-    def validate_correction_item_id(self, value):
-        try:
-            OnboardingCorrectionItem.objects.get(
-                id=value
+    def validate(self, attrs):
+        request = self.context.get("request")
+        organization_id = get_request_organization_id(request)
+
+        if organization_id is None:
+            raise serializers.ValidationError(
+                "The authenticated user is not linked to an organization."
             )
-        except OnboardingCorrectionItem.DoesNotExist:
+
+        correction_item = (
+            OnboardingCorrectionItem.objects.filter(
+                id=attrs["correction_item_id"],
+                correction_request__employee__organization_id=organization_id,
+            ).first()
+        )
+
+        if correction_item is None:
             raise serializers.ValidationError(
                 "Correction item does not exist."
             )
 
-        return value
+        attrs["correction_item"] = correction_item
+        return attrs

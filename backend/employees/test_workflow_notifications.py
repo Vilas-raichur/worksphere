@@ -22,6 +22,11 @@ class OnboardingWorkflowNotificationTests(TestCase):
         self.employee = SimpleNamespace(
             pk=20,
             id=20,
+            organization=SimpleNamespace(
+                pk=1,
+                id=1,
+                code="WS",
+            ),
             organization_id=1,
             onboarding_reference="ONB-TEST-0001",
             first_name="Test",
@@ -56,7 +61,11 @@ class OnboardingWorkflowNotificationTests(TestCase):
         employee = self.employee
         employee.status = Employee.Status.PENDING_APPROVAL
 
-        configuration = SimpleNamespace(pk=1)
+
+        configuration = SimpleNamespace(
+            pk=1,
+            organization_id=1,
+        )
 
         with (
             patch(

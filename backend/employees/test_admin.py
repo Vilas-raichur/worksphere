@@ -38,21 +38,25 @@ class EmployeeAdminEligibilityTests(TestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="Admin Test Department",
             code="ADMTEST",
         )
 
         self.new_department = Department.objects.create(
+            organization=self.organization,
             name="Admin New Department",
             code="ADMNEW",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="Admin Test Designation",
             code="ADM-DES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="Admin Test Branch",
             code="ADM-BR",
             state="Karnataka",

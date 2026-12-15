@@ -41,16 +41,19 @@ class EmployeeActivationOTPTests(TestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="Activation Test Department",
             code="ACTDEPT",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="Activation Test Designation",
             code="ACTDES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="Activation Test Branch",
             code="ACTBR",
             state="Karnataka",
@@ -321,16 +324,19 @@ class EmployeeActivationOTPConcurrencyTests(TransactionTestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="OTP Concurrency Department",
             code="OTPCONDEPT",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="OTP Concurrency Designation",
             code="OTPCONDES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="OTP Concurrency Branch",
             code="OTPCONBR",
             state="Karnataka",
