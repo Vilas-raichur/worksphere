@@ -34,6 +34,9 @@ DEBUG = True
 
 ALLOWED_HOSTS = []
 
+CSRF_TRUSTED_ORIGINS = [
+    "http://localhost:5173",
+]
 
 # Application definition
 
@@ -59,9 +62,21 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'accounts.middleware.SessionInactivityMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+
+# WorkSphere session inactivity policy
+WORKSPHERE_SESSION_IDLE_TIMEOUT = 20 * 60
+
+# Keep the browser session cookie aligned with the inactivity policy.
+SESSION_COOKIE_AGE = WORKSPHERE_SESSION_IDLE_TIMEOUT
+
+# Only explicitly modified sessions renew their expiry.
+SESSION_SAVE_EVERY_REQUEST = False
+
 
 ROOT_URLCONF = 'config.urls'
 

@@ -11,6 +11,7 @@ urlpatterns = [
     path("api/attendance/", include("attendance.urls")),
     path("api/notifications/", include("notifications.urls")),
     path("api/leaves/", include("leave_management.urls")),
+    path("api/accounts/", include("accounts.urls")),
 ]
 
 
