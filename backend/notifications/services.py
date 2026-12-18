@@ -125,11 +125,6 @@ def send_employee_activation_notification(
         "WorkSphere"
     )
 
-    if settings.DEBUG:
-        print("\n" + "=" * 70)
-        print("DEV ONLY - WorkSphere Activation Token")
-        print(raw_token)
-        print("=" * 70 + "\n")
 
     send_mail(
         subject=subject,
@@ -158,12 +153,6 @@ def send_employee_activation_otp_notification(
         "Regards,\n"
         "WorkSphere"
     )
-
-    if settings.DEBUG:
-        print("\n" + "=" * 70)
-        print("DEV ONLY - WorkSphere Activation OTP")
-        print(otp_code)
-        print("=" * 70 + "\n")
 
     send_mail(
         subject=subject,

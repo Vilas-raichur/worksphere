@@ -13,6 +13,7 @@ from .models import (
 
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.throttling import ScopedRateThrottle
 from accounts.models import DocumentRequirement, UserProfile
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.generics import GenericAPIView
@@ -720,6 +721,8 @@ class VerifyOnboardingCorrectionAPIView(APIView):
 
 
 class RequestEmployeeActivationOTPAPIView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "activation_otp_request"
     authentication_classes = []
     permission_classes = []
 
@@ -808,6 +811,8 @@ class ResendEmployeeActivationAPIView(APIView):
 
 
 class SetEmployeeActivationPasswordAPIView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "activation_password_set"
     authentication_classes = []
     permission_classes = []
 
@@ -854,6 +859,8 @@ class SetEmployeeActivationPasswordAPIView(APIView):
 
 
 class VerifyEmployeeActivationOTPAPIView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "activation_otp_verify"
     authentication_classes = []
     permission_classes = []
 
@@ -897,6 +904,8 @@ class VerifyEmployeeActivationOTPAPIView(APIView):
 
         
 class VerifyEmployeeActivationTokenAPIView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "activation_token_verify"
     authentication_classes = []
     permission_classes = []
 

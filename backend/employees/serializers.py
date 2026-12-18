@@ -467,7 +467,8 @@ class EmployeeDocumentUploadSerializer(serializers.Serializer):
 
 class VerifyEmployeeActivationTokenSerializer(serializers.Serializer):
     activation_token = serializers.CharField(
-        max_length=200
+        max_length=200,
+        write_only=True,
     )
 
 
@@ -526,7 +527,8 @@ class ResendEmployeeActivationSerializer(serializers.Serializer):
 
 class RequestEmployeeActivationOTPSerializer(serializers.Serializer):
     activation_token = serializers.CharField(
-        max_length=200
+        max_length=200,
+        write_only=True,
     )
 
     onboarding_reference = serializers.CharField(
@@ -536,7 +538,8 @@ class RequestEmployeeActivationOTPSerializer(serializers.Serializer):
 
 class VerifyEmployeeActivationOTPSerializer(serializers.Serializer):
     activation_token = serializers.CharField(
-        max_length=200
+        max_length=200,
+        write_only=True,
     )
 
     onboarding_reference = serializers.CharField(

@@ -7,7 +7,10 @@ from django.test import TransactionTestCase
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
-from django.test import TestCase
+from django.test import TestCase, override_settings
+
+from rest_framework.test import APIRequestFactory
+
 from django.utils import timezone
 from unittest.mock import patch
 
@@ -22,11 +25,14 @@ from employees.models import (
 )
 from employees.services import (
     ACTIVATION_OTP_MAX_ATTEMPTS,
+    activate_employee_account,
     create_employee_activation_otp,
     hash_activation_token,
     set_employee_activation_password,
     verify_employee_activation_otp,
 )
+
+from employees.views import RequestEmployeeActivationOTPAPIView
 
 
 User = get_user_model()
@@ -186,6 +192,61 @@ class EmployeeActivationOTPTests(TestCase):
 
         self.assertIsNotNone(otp.invalidated_at)
         self.assertEqual(otp.attempts, 0)
+
+
+    def test_activation_rejects_unverified_otp(self):
+        self.create_otp()
+
+        with self.assertRaisesMessage(
+            ValueError,
+            "Activation OTP must be verified before creating a password.",
+        ):
+            activate_employee_account(
+                raw_token=self.raw_token,
+                onboarding_reference=self.employee.onboarding_reference,
+            )
+
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+
+    def test_activation_rejects_expired_verified_otp(self):
+        otp = self.create_otp(
+            expires_at=timezone.now() - timedelta(minutes=1),
+            verified_at=timezone.now() - timedelta(minutes=2),
+        )
+
+        with self.assertRaisesMessage(
+            ValueError,
+            "Activation OTP has expired. Request a new OTP.",
+        ):
+            activate_employee_account(
+                raw_token=self.raw_token,
+                onboarding_reference=self.employee.onboarding_reference,
+            )
+
+        otp.refresh_from_db()
+        self.user.refresh_from_db()
+
+        self.assertIsNotNone(otp.invalidated_at)
+        self.assertFalse(self.user.is_active)
+
+    def test_activation_rejects_already_active_account(self):
+        self.create_otp(
+            verified_at=timezone.now(),
+        )
+
+        self.user.is_active = True
+        self.user.save(update_fields=["is_active"])
+
+        with self.assertRaisesMessage(
+            ValueError,
+            "Activation token is invalid or expired.",
+        ):
+            activate_employee_account(
+                raw_token=self.raw_token,
+                onboarding_reference=self.employee.onboarding_reference,
+            )
+
 
     def test_verified_but_expired_otp_cannot_set_password(self):
         otp = self.create_otp(
@@ -455,3 +516,45 @@ class EmployeeActivationOTPConcurrencyTests(TransactionTestCase):
             ACTIVATION_OTP_MAX_ATTEMPTS,
         )
         self.assertIsNotNone(self.otp.invalidated_at)
+
+
+@override_settings(
+    CACHES={
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "worksphere-activation-throttle-tests",
+        }
+    }
+)
+class EmployeeActivationThrottleTests(TestCase):
+
+    def test_otp_request_endpoint_returns_429_after_rate_limit(self):
+        factory = APIRequestFactory()
+
+        activation_view = (
+            RequestEmployeeActivationOTPAPIView.as_view()
+        )
+
+        responses = []
+
+        for attempt in range(6):
+            request = factory.post(
+                "/api/employees/activation/otp/request/",
+                {},
+                format="json",
+                REMOTE_ADDR="203.0.113.42",
+            )
+
+            response = activation_view(request)
+            responses.append(response.status_code)
+
+        self.assertEqual(
+            responses[:5],
+            [400, 400, 400, 400, 400],
+        )
+
+        self.assertEqual(
+            responses[5],
+            429,
+            "The sixth OTP request should be rate limited.",
+        )

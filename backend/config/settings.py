@@ -180,3 +180,13 @@ WORKSPHERE_ACTIVATION_URL = os.getenv(
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+
+REST_FRAMEWORK = {
+    "DEFAULT_THROTTLE_RATES": {
+        "activation_otp_request": "5/hour",
+        "activation_otp_verify": "10/hour",
+        "activation_password_set": "5/hour",
+        "activation_token_verify": "20/hour",
+    },
+}
