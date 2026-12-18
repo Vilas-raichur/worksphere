@@ -43,16 +43,19 @@ class CarryForwardServiceTests(TestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="Carry Forward Department",
             code="CFDEPT",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="Carry Forward Designation",
             code="CFDES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="Carry Forward Branch",
             code="CFBRANCH",
             state="Karnataka",
@@ -492,6 +495,99 @@ class CarryForwardServiceTests(TestCase):
         self.assertEqual(
             transaction_record.days,
             Decimal("-2.00"),
+        )
+
+
+    def test_old_policy_lot_expires_using_original_policy_after_policy_change(self):
+        lot = self.create_lot(
+            granted_days="3.00",
+            remaining_days="2.00",
+            expires_on=date(2026, 11, 10),
+            key_suffix="old-policy-expiry",
+        )
+
+        # Create a newer policy with a different expiry duration.
+        new_policy = LeavePolicy.objects.create(
+            organization=self.organization,
+            code="CF_POLICY_NEW",
+            name="New Carry Forward Policy",
+        )
+
+        new_version = LeavePolicyVersion.objects.create(
+            policy=new_policy,
+            version_number=1,
+            effective_from=date(2026, 11, 1),
+        )
+
+        new_rule = LeavePolicyRule.objects.create(
+            version=new_version,
+            leave_type=self.leave_type,
+            employee_type="FULL_TIME",
+            probation_condition=(
+                LeavePolicyRule.ProbationCondition.ANY
+            ),
+            monthly_accrual_days=Decimal("2.00"),
+            accrual_timing=(
+                LeavePolicyRule.AccrualTiming.MONTH_END
+            ),
+            allow_carry_forward=True,
+            carry_forward_limit_days=Decimal("5.00"),
+            carry_forward_interval_months=3,
+            carry_forward_expiry_months=6,
+        )
+
+        new_version.status = LeavePolicyVersion.Status.PUBLISHED
+        new_version.published_by = self.publisher
+        new_version.published_at = timezone.now()
+        new_version.save()
+
+        result = expire_carry_forward_lot(
+            lot_id=lot.pk,
+            expiry_date=date(2026, 11, 10),
+        )
+
+        lot.refresh_from_db()
+        self.balance.refresh_from_db()
+
+        expiry_transaction = LeaveBalanceTransaction.objects.get(
+            idempotency_key=f"carry-forward-expiry:{lot.pk}",
+        )
+
+        self.assertEqual(result["status"], "expired")
+        self.assertEqual(
+            result["expired_days"],
+            Decimal("2.00"),
+        )
+        self.assertEqual(
+            lot.remaining_days,
+            Decimal("0.00"),
+        )
+
+        self.assertEqual(
+            expiry_transaction.policy_version_id,
+            self.version.pk,
+        )
+        self.assertEqual(
+            expiry_transaction.policy_rule_id,
+            self.rule.pk,
+        )
+        self.assertEqual(
+            expiry_transaction.effective_date,
+            date(2026, 11, 10),
+        )
+
+        self.assertNotEqual(
+            expiry_transaction.policy_version_id,
+            new_version.pk,
+        )
+        self.assertNotEqual(
+            expiry_transaction.policy_rule_id,
+            new_rule.pk,
+        )
+
+        self.assertEqual(
+            self.balance.entitled_days,
+            Decimal("8.00"),
         )
 
     def test_full_expiry_removes_entire_remaining_amount(self):

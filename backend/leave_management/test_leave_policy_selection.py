@@ -244,5 +244,70 @@ class LeavePolicySelectionTests(TestCase):
 
         self.assertEqual(self.select(), {})
 
+
+
+
+    def test_correct_policy_version_is_selected_by_allocation_date(self):
+        policy = LeavePolicy.objects.create(
+            organization=self.organization,
+            code="VERSIONED",
+            name="Versioned Policy",
+        )
+
+        first_version = LeavePolicyVersion.objects.create(
+            policy=policy,
+            version_number=1,
+            effective_from=date(2027, 1, 1),
+            effective_until=date(2027, 3, 31),
+        )
+
+        first_rule = LeavePolicyRule.objects.create(
+            version=first_version,
+            leave_type=self.leave_type,
+            monthly_accrual_days=Decimal("1.00"),
+        )
+
+        second_version = LeavePolicyVersion.objects.create(
+            policy=policy,
+            version_number=2,
+            effective_from=date(2027, 4, 1),
+        )
+
+        second_rule = LeavePolicyRule.objects.create(
+            version=second_version,
+            leave_type=self.leave_type,
+            monthly_accrual_days=Decimal("2.00"),
+        )
+
+        from django.utils import timezone
+
+        publisher = self.publishers[self.organization.pk]
+
+        for version in (first_version, second_version):
+            version.status = LeavePolicyVersion.Status.PUBLISHED
+            version.published_by = publisher
+            version.published_at = timezone.now()
+            version.save()
+
+        first_date_selection = self.select(
+            allocation_date=date(2027, 3, 15),
+        )
+
+        second_date_selection = self.select(
+            allocation_date=date(2027, 4, 15),
+        )
+
+        self.assertEqual(
+            first_date_selection[self.leave_type.pk].pk,
+            first_rule.pk,
+        )
+        self.assertEqual(
+            second_date_selection[self.leave_type.pk].pk,
+            second_rule.pk,
+        )
+
+
+
+
     def test_no_matching_policy_returns_empty_result(self):
         self.assertEqual(self.select(), {})

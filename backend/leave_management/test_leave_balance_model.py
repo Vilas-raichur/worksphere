@@ -16,16 +16,19 @@ class LeaveBalanceModelTests(TestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="Leave Balance Test Department",
             code="LBTDEP",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="Leave Balance Test Designation",
             code="LBTDES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="Leave Balance Test Branch",
             code="LBTBR",
             state="Karnataka",

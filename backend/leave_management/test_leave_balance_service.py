@@ -19,16 +19,19 @@ class LeaveBalanceServiceTests(TestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="Leave Balance Service Department",
             code="LBSDEP",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="Leave Balance Service Designation",
             code="LBSDES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="Leave Balance Service Branch",
             code="LBSBR",
             state="Karnataka",

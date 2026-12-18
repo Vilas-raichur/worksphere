@@ -36,26 +36,31 @@ class MonthlyLeaveAccrualTests(TestCase):
         )
 
         self.department = Department.objects.create(
+            organization=self.organization,
             name="Accrual Test Department",
             code="ACCRDEPT",
         )
 
         self.other_department = Department.objects.create(
+            organization=self.organization,
             name="Other Accrual Department",
             code="OTHERDEPT",
         )
 
         self.designation = Designation.objects.create(
+            organization=self.organization,
             name="Accrual Test Designation",
             code="ACCRDES",
         )
 
         self.other_designation = Designation.objects.create(
+            organization=self.organization,
             name="Other Accrual Designation",
             code="OTHERDES",
         )
 
         self.branch = Branch.objects.create(
+            organization=self.organization,
             name="Accrual Test Branch",
             code="ACCRBR",
             state="Karnataka",
@@ -347,6 +352,22 @@ class MonthlyLeaveAccrualTests(TestCase):
         transaction = self.accrue(rule=rule)
 
         self.assertIsNotNone(transaction.pk)
+
+
+    def test_current_probation_end_date_change_does_not_change_historical_policy(self):
+        self.employee.probation_end_date = date(2027, 12, 31)
+        self.employee.save(update_fields=["probation_end_date"])
+
+        rule = self.create_rule(
+            probation_condition=(
+                LeavePolicyRule.ProbationCondition.COMPLETED
+            ),
+        )
+
+        transaction = self.accrue(rule=rule)
+
+        self.assertIsNotNone(transaction.pk)
+
 
     def test_accrual_before_joining_date_is_rejected(self):
         with self.assertRaises(ValidationError):

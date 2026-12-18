@@ -6,10 +6,14 @@ from django.contrib import admin
 from django.forms.models import model_to_dict
 from django.test import TestCase
 
+from django.core.exceptions import ValidationError
+
 from accounts.models import Organization
 from employees.admin import EmployeeAdmin, EmployeeAdminForm
 from employees.eligibility_services import (
     create_initial_employee_eligibility,
+    get_employee_eligibility_for_date,
+    record_employee_eligibility_change,
 )
 from employees.models import (
     Branch,
@@ -235,6 +239,99 @@ class EmployeeAdminEligibilityTests(TestCase):
             ).count(),
             1,
         )
+
+
+    def test_organization_is_readonly_when_editing_employee(self):
+        readonly_fields = self.employee_admin.get_readonly_fields(
+            None,
+            self.employee,
+        )
+
+        self.assertIn("organization", readonly_fields)
+
+    def test_organization_is_editable_when_creating_employee(self):
+        readonly_fields = self.employee_admin.get_readonly_fields(
+            None,
+            None,
+        )
+
+        self.assertNotIn("organization", readonly_fields)
+
+
+    def test_historical_lookup_respects_effective_date_boundary(self):
+        effective_from = date(2025, 2, 1)
+
+        self.employee.department = self.new_department
+        self.employee.save(update_fields=["department"])
+
+        record_employee_eligibility_change(
+            employee=self.employee,
+            effective_from=effective_from,
+            changed_by=self.admin_user,
+        )
+
+        previous_history = get_employee_eligibility_for_date(
+            employee=self.employee,
+            eligibility_date=date(2025, 1, 31),
+        )
+
+        new_history = get_employee_eligibility_for_date(
+            employee=self.employee,
+            eligibility_date=effective_from,
+        )
+
+        self.assertEqual(
+            previous_history.department,
+            self.department,
+        )
+
+        self.assertEqual(
+            new_history.department,
+            self.new_department,
+        )
+
+    def test_historical_lookup_rejects_overlapping_records(self):
+        EmployeeEligibilityHistory.objects.create(
+            employee=self.employee,
+            organization=self.organization,
+            joining_date=self.employee.joining_date,
+            probation_end_date=self.employee.probation_end_date,
+            employee_type=self.employee.employee_type,
+            department=self.department,
+            designation=self.designation,
+            effective_from=date(2025, 2, 1),
+            effective_until=date(2025, 3, 1),
+            changed_by=self.admin_user,
+            source=EmployeeEligibilityHistory.Source.ADMIN_UPDATE,
+        )
+
+        with self.assertRaises(ValidationError):
+            get_employee_eligibility_for_date(
+                employee=self.employee,
+                eligibility_date=date(2025, 2, 15),
+            )
+
+    def test_historical_lookup_rejects_missing_history(self):
+        employee_without_history = Employee.objects.create(
+            organization=self.organization,
+            first_name="No",
+            last_name="History",
+            official_email="no.history@example.com",
+            registered_mobile="9876543212",
+            joining_date=date(2025, 1, 1),
+            probation_end_date=date(2025, 4, 1),
+            employee_type="FULL_TIME",
+            department=self.department,
+            designation=self.designation,
+            branch=self.branch,
+            status=Employee.Status.ACTIVE,
+        )
+
+        with self.assertRaises(ValidationError):
+            get_employee_eligibility_for_date(
+                employee=employee_without_history,
+                eligibility_date=date(2025, 2, 1),
+            )
 
     def test_admin_creation_creates_initial_history(self):
         new_employee = Employee(

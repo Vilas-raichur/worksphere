@@ -288,6 +288,80 @@ class LeavePolicyConfigurationTests(TestCase):
 
         self.assertEqual(rule_response.status_code, 400)
 
+    def test_same_policy_allows_non_overlapping_published_versions(self):
+        policy = LeavePolicy.objects.create(
+            organization=self.organization,
+            code="VERSIONED",
+            name="Versioned Leave Policy",
+        )
+
+        first_version = LeavePolicyVersion.objects.create(
+            policy=policy,
+            version_number=1,
+            effective_from=date(2026, 1, 1),
+            effective_until=date(2026, 12, 31),
+        )
+        LeavePolicyRule.objects.create(
+            version=first_version,
+            leave_type=self.leave_type,
+            monthly_accrual_days="1.00",
+        )
+
+        second_version = LeavePolicyVersion.objects.create(
+            policy=policy,
+            version_number=2,
+            effective_from=date(2027, 1, 1),
+        )
+        LeavePolicyRule.objects.create(
+            version=second_version,
+            leave_type=self.leave_type,
+            monthly_accrual_days="2.00",
+        )
+
+        self.client.force_authenticate(user=self.super_admin)
+
+        first_response = self.client.post(
+            reverse(
+                "leave-policy-publish",
+                kwargs={"version_id": first_version.pk},
+            ),
+            {},
+            format="json",
+        )
+        self.assertEqual(first_response.status_code, 200)
+
+        second_response = self.client.post(
+            reverse(
+                "leave-policy-publish",
+                kwargs={"version_id": second_version.pk},
+            ),
+            {},
+            format="json",
+        )
+        self.assertEqual(second_response.status_code, 200)
+
+        first_version.refresh_from_db()
+        second_version.refresh_from_db()
+
+        self.assertEqual(
+            first_version.status,
+            LeavePolicyVersion.Status.PUBLISHED,
+        )
+        self.assertEqual(
+            second_version.status,
+            LeavePolicyVersion.Status.PUBLISHED,
+        )
+
+        self.assertEqual(
+            first_version.effective_until,
+            date(2026, 12, 31),
+        )
+        self.assertEqual(
+            second_version.effective_from,
+            date(2027, 1, 1),
+        )
+
+
 
     def test_conflicting_rules_block_publication(self):
         policy = LeavePolicy.objects.create(
@@ -331,6 +405,8 @@ class LeavePolicyConfigurationTests(TestCase):
             version.status,
             LeavePolicyVersion.Status.DRAFT,
         )
+        self.assertIsNone(version.published_by)
+        self.assertIsNone(version.published_at)
 
     def test_different_priorities_do_not_conflict_at_publication(self):
         policy = LeavePolicy.objects.create(

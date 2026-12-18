@@ -196,3 +196,65 @@ class CarryForwardGenerationCommandTests(SimpleTestCase):
         output = self.stdout.getvalue()
         self.assertIn("Lots created: 1", output)
         self.assertIn("Failures: 1", output)
+
+
+    @patch(
+        "leave_management.management.commands."
+        "process_carry_forward_generations.generate_carry_forward_lots"
+    )
+    @patch(
+        "leave_management.management.commands."
+        "process_carry_forward_generations.Employee.objects.filter"
+    )
+    def test_service_reported_failure_is_counted_and_reported(
+        self,
+        mock_employee_filter,
+        mock_generate,
+    ):
+        mock_employee_filter.return_value.order_by.return_value = (
+            self.queryset
+        )
+
+        mock_generate.side_effect = [
+            {
+                "employee_id": 101,
+                "created": 0,
+                "skipped": 0,
+                "failed": 1,
+                "results": [
+                    {
+                        "status": "failed",
+                        "error": "Invalid carry-forward configuration",
+                    },
+                ],
+            },
+            {
+                "employee_id": 102,
+                "created": 1,
+                "skipped": 0,
+                "failed": 0,
+                "results": [],
+            },
+        ]
+
+        with self.assertRaises(CommandError):
+            self.command.handle(
+                date="2026-11-11",
+                dry_run=False,
+            )
+
+        self.assertEqual(mock_generate.call_count, 2)
+
+        error_output = self.stderr.getvalue()
+
+        self.assertIn("Employee 101:", error_output)
+        self.assertIn(
+            "Invalid carry-forward configuration",
+            error_output,
+        )
+
+        output = self.stdout.getvalue()
+
+        self.assertIn("Lots created: 1", output)
+        self.assertIn("Already generated / skipped: 0", output)
+        self.assertIn("Failures: 1", output)

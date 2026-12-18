@@ -254,7 +254,7 @@ def _get_approved_ordinary_usage_dates(
         end_date__gte=balance.period_start,
     ).order_by("start_date", "end_date", "id")
 
-    usage_dates = []
+    usage_dates = set()
 
     for request in requests:
         overlap_start = max(
@@ -275,7 +275,7 @@ def _get_approved_ordinary_usage_dates(
 
         for working_date in working_dates:
             if working_date not in carry_forward_dates:
-                usage_dates.append(working_date)
+                usage_dates.add(working_date)
 
     return sorted(usage_dates)
 
